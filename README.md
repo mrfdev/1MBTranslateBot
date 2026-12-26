@@ -61,7 +61,7 @@ The checked-in example uses `active`. Use `shadow` first if you want an observat
 
 Requirements:
 
-- a current patch release of Node.js 22 (22.12 or newer), 24, or 26; Node.js 24 LTS is recommended for production, and Node.js 26 is also tested
+- Node.js 26.15.1, with npm from the same installation
 - a Discord bot with Message Content Intent and access to the configured channels
 - a separately managed Ollama service with `qwen3:8b` already installed
 
@@ -71,6 +71,8 @@ Install the JavaScript dependencies and create the private environment file:
 npm ci
 cp .env.example .env
 ```
+
+The exact Node version is pinned in `.node-version`, `.nvmrc`, and the package manifests. Select that installed version with your version manager (for example, `nvm use`) or put its `bin` directory first on PATH. `npm ci` enforces the engine pin, and startup, build checks, and `npm test` reject a different runtime. Run `npm run check:runtime` to verify your selection. There is no separate hosted CI workflow in this repository; deployment runs the complete check before activation. Any future CI should select the version from `.node-version` and run `npm ci` plus `npm run check`.
 
 Set the Discord token, server ID, required message-log channel ID, and the immutable ID of every trusted logging bot or webhook in `.env`. Real tokens, IDs, hostnames, usernames, and paths belong only in ignored local configuration. Automated sources fail closed when neither `SOURCE_BOT_IDS` nor `SOURCE_WEBHOOK_IDS` is configured. `ALLOW_ANY_SOURCE=true` is an explicit compatibility opt-in for a tightly controlled watched channel; it is not the default.
 
@@ -94,7 +96,7 @@ See [.env.example](.env.example) for timeout, queue, cache, context, circuit-bre
 
 The optional `npm run libretranslate` command only starts an already provisioned legacy environment. It never creates a virtual environment or installs packages. If legacy `off` or `shadow` mode is required, provision `.venv-libretranslate` separately from a reviewed, fully version- and hash-locked dependency set.
 
-Node.js and npm are the bot's only build tools. Java, Gradle, and Python are not required for the active Ollama backend. Ollama is a separately managed native service. Keep Node on a [supported release line](https://nodejs.org/en/about/previous-releases); Node.js 20 is no longer supported.
+Node.js and npm are the bot's only build tools. Java, Gradle, and Python are not required for the active Ollama backend. Ollama is a separately managed native service. This bot is standardized on [Node.js 26.15.1](https://nodejs.org/en/blog/release/v26.15.1); older Node installations are not required for normal operation.
 
 ### Private transport when developing from another computer
 
@@ -146,7 +148,9 @@ npm run build
 
 The project is plain CommonJS JavaScript, so `lint` and `build` perform syntax validation; there is no separate TypeScript compilation step. The checker validates every JavaScript file in `src`, `scripts`, and `test`, including nested directories, and every shell wrapper with its declared shell. The test suite also checks reconnect/resume health reporting and that malformed files cannot slip through the build check.
 
-After a macOS, Homebrew, or Node upgrade, run `npm ci`, `npm run check`, and `npm audit`. Check production with `./scripts/remote health`; a running launchd job alone does not establish Discord or translator readiness. Use a stable Node executable path in the private remote configuration so Homebrew cleanup cannot remove a versioned Cellar path used by the LaunchAgent. On the service host, run the synthetic live tests and evaluation below after an Ollama update. Restart updated services through their existing service managers, then check health again. A reused deployment of the same commit does not reinstall or recheck that release, so run the checks explicitly after changing its runtime.
+After a macOS, Homebrew, or Node upgrade, run `npm ci`, `npm run check`, and `npm audit`. Check production with `./scripts/remote health`; a running launchd job alone does not establish Discord or translator readiness. Set `nodePath` in the private remote configuration to the installed, version-specific Node 26.15.1 executable outside Homebrew's removable Cellar. Deployment uses the adjacent npm by default; `TRANSLATIONBOT_NPM` remains available for an explicit host-local override. On the service host, run the synthetic live tests and evaluation below after an Ollama update. Restart updated services through their existing service managers, then check health again. A reused deployment of the same commit does not reinstall or recheck that release, so run the checks explicitly after changing its runtime.
+
+Before a runtime change, retain the previous Node installation and save an owner-only copy of `.translationbot-remote.json` in an ignored rollback directory. The normal `./scripts/remote deploy --rollback` restores the previous code release using the currently selected Node. When the preceding release needs its previous runtime, restore the saved private configuration first (this does not restart the running bot), then run `./scripts/remote deploy --rollback` and verify health. That swaps the code before restarting it with the matching runtime. Keep the saved configuration and older executable until the rollback window has closed; changing a shared Node symlink is unnecessary.
 
 Run the optional live integration test only when a loopback Ollama endpoint is ready:
 

@@ -1,3 +1,5 @@
+require("./runtime-version").assertNodeVersion();
+
 const { Client, Events, GatewayIntentBits, PermissionsBitField } = require("discord.js");
 const path = require("node:path");
 const packageJson = require("../package.json");

@@ -164,6 +164,12 @@ function createOperationEnvironment(environment, ...executables) {
   };
 }
 
+function resolveNodeExecutables(environment = process.env) {
+  const node = environment.TRANSLATIONBOT_NODE || process.execPath;
+  const npm = environment.TRANSLATIONBOT_NPM || path.join(path.dirname(node), "npm");
+  return { node, npm };
+}
+
 async function stageRelease({
   commit,
   deployRoot,
@@ -212,8 +218,7 @@ async function restartAndWaitForHealth(sourceRoot, serviceLogPath, environment) 
 async function deploy(environment = process.env) {
   const sourceRoot = projectRoot(environment);
   const git = environment.TRANSLATIONBOT_GIT || "/usr/bin/git";
-  const node = environment.TRANSLATIONBOT_NODE || process.execPath;
-  const npm = environment.TRANSLATIONBOT_NPM || "/opt/homebrew/bin/npm";
+  const { node, npm } = resolveNodeExecutables(environment);
   const tar = environment.TRANSLATIONBOT_TAR || "/usr/bin/tar";
   const operationEnvironment = createOperationEnvironment(environment, node, npm, git, tar);
   const deployRoot = environment.TRANSLATIONBOT_DEPLOY_ROOT || path.join(sourceRoot, ".deploy");
@@ -374,9 +379,11 @@ if (require.main === module) {
 module.exports = {
   acquireDeploymentLock,
   atomicSymlink,
+  createOperationEnvironment,
   deploy,
   main,
   readOptionalSymlink,
+  resolveNodeExecutables,
   rollback,
   stageRelease,
   validateReleaseTarget,

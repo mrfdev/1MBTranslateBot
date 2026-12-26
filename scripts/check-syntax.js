@@ -3,6 +3,7 @@
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { assertNodeVersion } = require("../src/runtime-version");
 
 function sourceFiles(root, directory) {
   return fs.readdirSync(path.join(root, directory), { withFileTypes: true })
@@ -40,6 +41,7 @@ function validate(command, args, root, file) {
 }
 
 function checkSyntax(root = path.resolve(__dirname, "..")) {
+  assertNodeVersion();
   const counts = { javascript: 0, shell: 0 };
   for (const directory of ["src", "scripts", "test"]) {
     for (const file of sourceFiles(root, directory)) {

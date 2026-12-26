@@ -18,8 +18,39 @@ const {
   parseOperation
 } = require("../scripts/translationbot-remote");
 const { hasHealthyServiceLog } = require("../scripts/deploy-health");
+const { createOperationEnvironment, resolveNodeExecutables } = require("../scripts/deploy.js");
 const { parseAheadBehind } = require("../scripts/safe-update");
 const { installConsoleCapture, resolveReleaseRoot } = require("../scripts/service-runner");
+
+test("deployment pairs npm with the selected standalone Node installation", () => {
+  assert.deepEqual(resolveNodeExecutables({ TRANSLATIONBOT_NODE: "/srv/runtime/bin/node" }), {
+    node: "/srv/runtime/bin/node",
+    npm: "/srv/runtime/bin/npm"
+  });
+  assert.deepEqual(resolveNodeExecutables({}), {
+    node: process.execPath,
+    npm: path.join(path.dirname(process.execPath), "npm")
+  });
+});
+
+test("deployment preserves an npm override without replacing the selected Node on PATH", () => {
+  const environment = {
+    TRANSLATIONBOT_NODE: "/srv/runtime/bin/node",
+    TRANSLATIONBOT_NPM: "/srv/npm-override/bin/npm",
+    PATH: ["/srv/other-node/bin", "/srv/runtime/bin", "/usr/bin"].join(path.delimiter)
+  };
+  const { node, npm } = resolveNodeExecutables(environment);
+  assert.equal(npm, environment.TRANSLATIONBOT_NPM);
+  const operationEnvironment = createOperationEnvironment(environment, node, npm);
+  assert.deepEqual(operationEnvironment.PATH.split(path.delimiter), [
+    "/srv/runtime/bin",
+    "/srv/npm-override/bin",
+    "/srv/other-node/bin",
+    "/usr/bin"
+  ]);
+  assert.equal(operationEnvironment.TRANSLATIONBOT_NODE, node);
+  assert.equal(operationEnvironment.TRANSLATIONBOT_NPM, npm);
+});
 
 test("renders a sanitized auto-starting LaunchAgent definition", async () => {
   const root = path.resolve(__dirname, "..");
