@@ -233,6 +233,8 @@ Service output is captured in owner-only `logs/translationbot-service.log` and `
 
 Deployment is release-based. The deployer exports only the committed Git revision into an ignored staging directory, runs `npm ci` and the complete local check before activation, links the owner-only host `.env` and persistent logs, then atomically switches the active release. The LaunchAgent executes its runner and logging code from that selected verified release, while explicit environment values point it back to persistent owner-only state under the project root. It succeeds only after launchd reports a running process and fresh service output confirms Discord plus the configured local translation backend are available. Failed activation restores and verifies the preceding release; explicit rollback swaps the last two verified releases.
 
+After a successful deployment, the deployer keeps the releases linked by `.deploy/current` and `.deploy/previous` and removes older managed releases under `.deploy/releases` while holding the deployment lock. Redeploying the same commit preserves the rollback release. Cleanup waits until both links point to distinct, valid releases. Failed deployments and manual rollbacks skip cleanup. If cleanup encounters an error, the deployer warns the operator and leaves the healthy release running.
+
 For remote operation from an authorized workstation, create the ignored owner-only configuration:
 
 ```bash

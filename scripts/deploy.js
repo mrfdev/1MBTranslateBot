@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { execFile } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { promisify } = require("node:util");
@@ -85,6 +86,70 @@ function validateReleaseTarget(deployRoot, releasesRoot, target) {
   const resolved = path.resolve(deployRoot, target);
   if (path.dirname(resolved) !== releasesRoot || !/^[0-9a-f]{40}$/iu.test(path.basename(resolved))) {
     throw new Error("Refusing an unsafe release link target.");
+  }
+  return resolved;
+}
+
+async function isManagedRelease(dir, sourceRoot) {
+  try {
+    return (
+      (await fs.lstat(dir)).isDirectory() &&
+      !(await fs.readdir(dir)).some((name) => name.toLowerCase() === ".git") &&
+      (await fs.readlink(path.join(dir, ".env"))) === path.join(sourceRoot, ".env") &&
+      (await fs.readlink(path.join(dir, "logs"))) === path.join(sourceRoot, "logs") &&
+      (await fs.lstat(path.join(dir, "package.json"))).isFile() &&
+      (await fs.lstat(path.join(dir, "scripts", "service-runner.js"))).isFile()
+    );
+  } catch (error) {
+    if (["ENOENT", "EINVAL", "ENOTDIR"].includes(error.code)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function pruneOldReleases(deployRoot, sourceRoot, commit) {
+  const releasesRoot = path.join(deployRoot, "releases");
+  if (!(await fs.lstat(deployRoot)).isDirectory() || !(await fs.lstat(releasesRoot)).isDirectory()) {
+    throw new Error("Unsafe deployment directory.");
+  }
+  const root = await fs.realpath(releasesRoot);
+  const keep = new Set();
+  for (const name of ["current", "previous"]) {
+    const link = path.join(deployRoot, name);
+    const target = await readOptionalSymlink(link);
+    if (!target) {
+      return;
+    }
+    const dir = validateReleaseTarget(deployRoot, releasesRoot, target);
+    const id = path.basename(dir);
+    if (
+      !/^[0-9a-f]{40}$/u.test(id) ||
+      (target !== dir && target !== path.join("releases", id)) ||
+      (name === "current" && id !== commit) ||
+      !(await isManagedRelease(dir, sourceRoot)) ||
+      (await fs.realpath(link)) !== path.join(root, id) ||
+      keep.has(id)
+    ) {
+      throw new Error("Unsafe release links.");
+    }
+    keep.add(id);
+  }
+
+  for (const entry of await fs.readdir(releasesRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[0-9a-f]{40}$/u.test(entry.name) || keep.has(entry.name)) {
+      continue;
+    }
+    const dir = path.join(releasesRoot, entry.name);
+    if (!(await isManagedRelease(dir, sourceRoot))) {
+      console.warn(`Skipped unrecognized release directory ${entry.name}.`);
+      continue;
+    }
+    // A partial deletion must never be reused by stageRelease as a complete release.
+    const retired = `${dir}.retired-${randomUUID()}`;
+    await fs.rename(dir, retired);
+    await fs.rm(retired, { recursive: true });
+    console.log(`Removed old release ${entry.name}.`);
   }
 }
 
@@ -286,7 +351,7 @@ async function deploy(environment = process.env) {
         env: operationEnvironment
       });
       await waitForHealthyService(serviceLogPath, initialLogSize, operationEnvironment);
-      if (previousTarget && previousTarget !== nextTarget) {
+      if (previousTarget && path.resolve(deployRoot, previousTarget) !== releasePath) {
         await atomicSymlink(previousLink, previousTarget);
       }
       console.log(`Deployed ${commit}.`);
@@ -312,6 +377,13 @@ async function deploy(environment = process.env) {
       throw new Error(
         `${deploymentError.message} Restored the previous release and verified it healthy.`
       );
+    }
+
+    // Cleanup runs under the deployment lock, outside the activation rollback handler.
+    try {
+      await pruneOldReleases(deployRoot, sourceRoot, commit);
+    } catch {
+      console.warn("Release cleanup incomplete. Check the release directories and links.");
     }
   } finally {
     await fs.rm(lockPath, { recursive: true, force: true });
