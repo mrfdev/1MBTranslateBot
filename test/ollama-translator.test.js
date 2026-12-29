@@ -276,6 +276,61 @@ test("never retries low-confidence or unsafe generated output", async () => {
   );
   assert.equal(unsafeCalls, 1);
   assert.equal(unsafe.metricsSnapshot().repair_attempts, 0);
+  assert.equal(unsafe.metricsSnapshot().consecutive_failures, 0);
+});
+
+test("discards conflicting source languages before restoring generated layout", async () => {
+  for (const [source, target, expected] of [
+    ["en", "en", "leave_unchanged"],
+    ["en-gb", "en", "leave_unchanged"],
+    ["und", "en", "uncertain"],
+    ["nl", "nl-be", "uncertain"]
+  ]) {
+    const translateClient = client({
+      targetLanguage: target,
+      fetchImpl: async () => ollamaResponse(modelDecision({
+        decision: "translate",
+        source_language: source,
+        translation: "Storage room\nSaplings\nLogs",
+        reason_code: "foreign"
+      }))
+    });
+    const result = await translateClient.analyze("Storage room\n\nSaplings\nLogs");
+    assert.equal(result.decision, expected);
+    assert.equal(result.translation, null);
+    const metrics = translateClient.metricsSnapshot();
+    assert.equal(metrics.semantic_rejections, 1);
+    assert.equal(metrics.repair_attempts, 0);
+    assert.equal(metrics.errors, 0);
+  }
+});
+
+test("rejected translations never block the next valid request", async () => {
+  const replies = ["Hello\nworld", "Kom naar huis", "Hello welcome", "Close the door"];
+  const translateClient = client({
+    fetchImpl: async () => ollamaResponse(modelDecision({
+      decision: "translate",
+      source_language: "nl",
+      confidence: replies.length === 1 ? 0.98 : 0.65,
+      translation: replies.shift(),
+      reason_code: "foreign"
+    }))
+  });
+  for (const [text, code] of [
+    ["Hallo wereld", "line-break-mismatch"],
+    ["Kom naar huis", "unchanged-translation"],
+    ["Hallo %player% welkom", "protected-token-mismatch"]
+  ]) {
+    await assert.rejects(translateClient.analyze(text), (error) => error.code === code);
+  }
+  const result = await translateClient.analyze("Doe de deur dicht");
+  assert.equal(result.translation, "Close the door");
+  const metrics = translateClient.metricsSnapshot();
+  assert.equal(metrics.errors, 3);
+  assert.equal(metrics.output_rejections, 3);
+  assert.equal(metrics.cache_entries, 1);
+  assert.equal(metrics.repair_attempts, 0);
+  assert.equal(metrics.circuit_open, 0);
 });
 
 test("makes at most one repair attempt and fails closed when it is still invalid", async () => {
@@ -301,6 +356,28 @@ test("makes at most one repair attempt and fails closed when it is still invalid
   assert.equal(calls, 2);
   assert.equal(translateClient.metricsSnapshot().repair_attempts, 1);
   assert.equal(translateClient.metricsSnapshot().repair_failures, 1);
+  assert.equal(translateClient.metricsSnapshot().consecutive_failures, 0);
+  assert.equal(translateClient.metricsSnapshot().output_rejections, 1);
+});
+
+test("a service failure during repair still opens the circuit", async () => {
+  let calls = 0;
+  const translateClient = client({
+    circuitFailureThreshold: 1,
+    fetchImpl: async () => ++calls === 1
+      ? ollamaResponse(modelDecision({
+          decision: "translate",
+          source_language: "nl",
+          translation: "Kom naar huis",
+          reason_code: "foreign"
+        }))
+      : new Response("", { status: 503 })
+  });
+  await assert.rejects(translateClient.analyze("Kom naar huis"), { code: "service-unavailable" });
+  await assert.rejects(translateClient.analyze("Doe de deur dicht"), { code: "circuit-open" });
+  assert.equal(calls, 2);
+  assert.equal(translateClient.metricsSnapshot().repair_failures, 1);
+  assert.equal(translateClient.metricsSnapshot().output_rejections, 0);
 });
 
 test("requires the exact schema and response envelope", async () => {
@@ -578,6 +655,25 @@ test("bounds concurrency and rejects work beyond the queue limit", async () => {
   await second;
   assert.equal(maxActive, 1);
   assert.equal(translateClient.metricsSnapshot().queue_rejected, 1);
+});
+
+test("forgets a partial failure streak after a quiet cooldown", async () => {
+  let now = 0;
+  let calls = 0;
+  const translateClient = client({
+    now: () => now,
+    fetchImpl: async () => ++calls <= 3
+      ? new Response("", { status: 503 })
+      : ollamaResponse(modelDecision())
+  });
+  await assert.rejects(translateClient.analyze("first"), { code: "service-unavailable" });
+  await assert.rejects(translateClient.analyze("second"), { code: "service-unavailable" });
+  assert.equal(translateClient.metricsSnapshot().consecutive_failures, 2);
+  now += 12 * 60 * 60 * 1_000;
+  assert.equal(translateClient.metricsSnapshot().consecutive_failures, 0);
+  await assert.rejects(translateClient.analyze("third"), { code: "service-unavailable" });
+  assert.equal(translateClient.metricsSnapshot().consecutive_failures, 1);
+  assert.equal((await translateClient.analyze("fourth")).decision, "leave_unchanged");
 });
 
 test("opens the circuit after repeated failures and retries after cooldown", async () => {

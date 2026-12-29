@@ -57,6 +57,9 @@ class OllamaError extends Error {
   }
 }
 
+// A well-formed provider response can still be unsafe to display.
+class TranslationOutputError extends OllamaError {}
+
 function normalizeLoopbackOllamaBaseUrl(value) {
   try {
     const url = new URL(String(value ?? ""));
@@ -250,28 +253,11 @@ function buildRepairPrompt(targetLanguage, code) {
   return `${base}\n${instruction}`;
 }
 
-function shouldRepairValidation(error, structured, targetLanguage, minimumConfidence) {
-  const sourceLanguage = String(structured?.source_language || "");
-  const sourcePrimary = sourceLanguage.split("-")[0];
-  const targetPrimary = String(targetLanguage || "").split("-")[0];
-  return (
-    error instanceof OllamaError &&
-    REPAIRABLE_VALIDATION_CODES.has(error.code) &&
-    structured?.decision === "translate" &&
-    ["foreign", "mixed"].includes(structured.reason_code) &&
-    typeof structured.source_language === "string" &&
-    !["und", targetPrimary].includes(sourcePrimary) &&
-    typeof structured.confidence === "number" &&
-    structured.confidence >= minimumConfidence &&
-    typeof structured.translation === "string"
-  );
-}
-
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function validateDecision(value, protection, maxOutputChars) {
+function validateDecision(value, protection, maxOutputChars, targetLanguage = "en") {
   if (!isPlainObject(value)) {
     throw new OllamaError("invalid-schema-object");
   }
@@ -366,11 +352,21 @@ function validateDecision(value, protection, maxOutputChars) {
 
   let translation = null;
   if (value.decision === "translate") {
+    const source = value.source_language.split("-")[0];
+    if (source === "und" || source === targetLanguage.split("-")[0]) {
+      return {
+        ...value,
+        decision: source === "en" ? "leave_unchanged" : "uncertain",
+        translation: null,
+        reason_code: source === "en" ? "english" : "uncertain"
+      };
+    }
+
     try {
       translation = restoreProtectedText(value.translation, protection, { maxOutputChars });
     } catch (error) {
       if (error instanceof TextProtectionError) {
-        throw new OllamaError(error.code);
+        throw new TranslationOutputError(error.code);
       }
       throw error;
     }
@@ -378,7 +374,7 @@ function validateDecision(value, protection, maxOutputChars) {
       normalizeTextIdentity(translation).trim().toLocaleLowerCase() ===
       normalizeTextIdentity(protection.original).trim().toLocaleLowerCase()
     ) {
-      throw new OllamaError("unchanged-translation");
+      throw new TranslationOutputError("unchanged-translation");
     }
   }
 
@@ -451,6 +447,7 @@ function createMetrics() {
     circuit_open: 0,
     timeouts: 0,
     errors: 0,
+    output_rejections: 0,
     latency_ms_total: 0,
     decisions: { translate: 0, leave_unchanged: 0, uncertain: 0 },
     semantic_rejections: 0,
@@ -500,7 +497,7 @@ class OllamaTranslateClient {
       60_000
     );
     this.consecutiveFailures = 0;
-    this.circuitOpenUntil = 0;
+    this.failureExpiresAt = 0;
     this.metrics = createMetrics();
     this.inflight = new Map();
     this.executor =
@@ -539,9 +536,10 @@ class OllamaTranslateClient {
     snapshot.inflight = this.inflight.size;
     Object.assign(snapshot, this.executor.snapshot());
     const now = this.now();
-    snapshot.circuit_state = this.circuitOpenUntil > now ? "open" : "closed";
-    snapshot.circuit_retry_in_ms = Math.max(0, this.circuitOpenUntil - now);
-    snapshot.consecutive_failures = this.consecutiveFailures;
+    snapshot.consecutive_failures = this.recentFailures(now);
+    const open = snapshot.consecutive_failures >= this.circuitFailureThreshold;
+    snapshot.circuit_state = open ? "open" : "closed";
+    snapshot.circuit_retry_in_ms = open ? this.failureExpiresAt - now : 0;
     delete snapshot.latency_ms_total;
     return snapshot;
   }
@@ -657,28 +655,31 @@ class OllamaTranslateClient {
     return waitForAbortable(tracked, options.signal);
   }
 
+  recentFailures(now) {
+    return this.failureExpiresAt > now ? this.consecutiveFailures : 0;
+  }
+
   ensureCircuitClosed() {
-    const now = this.now();
-    if (this.circuitOpenUntil > now) {
+    // Expire partial streaks too, so isolated failures cannot accumulate for hours.
+    this.consecutiveFailures = this.recentFailures(this.now());
+    if (this.consecutiveFailures >= this.circuitFailureThreshold) {
       this.metrics.circuit_open += 1;
       throw new OllamaError("circuit-open");
-    }
-    if (this.circuitOpenUntil > 0) {
-      this.circuitOpenUntil = 0;
-      this.consecutiveFailures = 0;
     }
   }
 
   recordCircuitSuccess() {
+    // An older request may finish after a concurrent outage opened the circuit.
+    if (this.recentFailures(this.now()) >= this.circuitFailureThreshold) {
+      return;
+    }
     this.consecutiveFailures = 0;
-    this.circuitOpenUntil = 0;
+    this.failureExpiresAt = 0;
   }
 
   recordCircuitFailure() {
     this.consecutiveFailures += 1;
-    if (this.consecutiveFailures >= this.circuitFailureThreshold) {
-      this.circuitOpenUntil = this.now() + this.circuitCooldownMs;
-    }
+    this.failureExpiresAt = this.now() + this.circuitCooldownMs;
   }
 
   async requestDecision({ kind, protection, context, signal: externalSignal }) {
@@ -701,15 +702,12 @@ class OllamaTranslateClient {
       });
       let result;
       try {
-        result = validateDecision(structured, protection, this.maxOutputChars);
+        result = validateDecision(structured, protection, this.maxOutputChars, this.targetLanguage);
       } catch (error) {
         if (
-          !shouldRepairValidation(
-            error,
-            structured,
-            this.targetLanguage,
-            this.repairMinimumConfidence
-          )
+          !(error instanceof TranslationOutputError) ||
+          !REPAIRABLE_VALIDATION_CODES.has(error.code) ||
+          structured.confidence < this.repairMinimumConfidence
         ) {
           throw error;
         }
@@ -722,7 +720,7 @@ class OllamaTranslateClient {
             signal,
             repairCode: error.code
           });
-          result = validateDecision(structured, protection, this.maxOutputChars);
+          result = validateDecision(structured, protection, this.maxOutputChars, this.targetLanguage);
           this.metrics.repair_successes += 1;
         } catch (repairError) {
           this.metrics.repair_failures += 1;
@@ -747,7 +745,12 @@ class OllamaTranslateClient {
         error instanceof OllamaError
           ? error
           : new OllamaError(error?.name === "AbortError" ? "timeout" : "service-unavailable");
-      this.recordCircuitFailure();
+      if (normalized instanceof TranslationOutputError) {
+        this.metrics.output_rejections += 1;
+        this.recordCircuitSuccess();
+      } else {
+        this.recordCircuitFailure();
+      }
       throw normalized;
     } finally {
       this.metrics.latency_ms_total += Math.max(0, this.monotonicNow() - startedAt);
