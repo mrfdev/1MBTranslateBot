@@ -333,6 +333,22 @@ test("preserves the book editor on every book page entry", () => {
   ]);
 });
 
+test("keeps repeated book pages in order, counts blanks and ignores a mirrored copy", () => {
+  const pages = ["hola mundo", "hola mundo", "   ", "hasta luego"];
+  const embed = {
+    title: "`Alice` edited a book",
+    fields: pages.map((text, index) => ({
+      name: `Page ${index + 1}`,
+      value: `\`\`\`\n${text}\n\`\`\``
+    }))
+  };
+  assert.deepEqual(extractBookEntries({ embeds: [embed, embed] }), [
+    { text: "hola mundo", kind: "book-page", actor: "Alice", pageIndex: 0 },
+    { text: "hola mundo", kind: "book-page", actor: "Alice", pageIndex: 1 },
+    { text: "hasta luego", kind: "book-page", actor: "Alice", pageIndex: 3 }
+  ]);
+});
+
 test("uses null actors when sign and book metadata is unknown", () => {
   assert.deepEqual(extractSignEntriesFromParts(["```\nbonjour\n```"]), [
     { text: "bonjour", kind: "sign", actor: null }
@@ -568,6 +584,11 @@ test("flags sign profanity before translation", () => {
     }),
     true
   );
+});
+
+test("never constructs a threat by joining the original and translation", () => {
+  assert.equal(shouldFlagText({ original: "I will", translated: "hurt you" }), false);
+  assert.equal(shouldFlagText({ original: "hello", translated: "I’ll hurt you" }), true);
 });
 
 test("keeps explicit threats as deterministic critical review signals", () => {

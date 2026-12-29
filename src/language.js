@@ -10,18 +10,13 @@ const COMMON_ENGLISH_WORDS = new Set([
   "at",
   "be",
   "because",
-  "book",
   "but",
   "can",
-  "claim",
-  "cobble",
   "come",
-  "diamond",
   "do",
   "does",
   "dont",
   "english",
-  "fish",
   "for",
   "from",
   "get",
@@ -36,15 +31,12 @@ const COMMON_ENGLISH_WORDS = new Set([
   "i",
   "if",
   "in",
-  "iron",
   "is",
   "it",
   "just",
   "like",
   "me",
-  "mayor",
   "my",
-  "myths",
   "no",
   "not",
   "now",
@@ -54,26 +46,17 @@ const COMMON_ENGLISH_WORDS = new Set([
   "one",
   "or",
   "please",
-  "plats",
-  "player",
-  "plots",
   "so",
-  "server",
-  "shop",
   "smaller",
-  "sword",
   "that",
   "the",
   "then",
   "there",
   "this",
   "to",
-  "totem",
-  "town",
   "up",
   "we",
   "what",
-  "warp",
   "when",
   "where",
   "why",
@@ -82,6 +65,13 @@ const COMMON_ENGLISH_WORDS = new Set([
   "yes",
   "you",
   "your"
+]);
+
+// Players use these words in many languages. Recognize them on English signs
+// without treating them as evidence that the surrounding sentence is English.
+const SHARED_GAME_WORDS = new Set([
+  "book", "claim", "cobble", "diamond", "fish", "iron", "mayor", "myths",
+  "plats", "player", "plots", "server", "shop", "sword", "totem", "town", "warp"
 ]);
 
 const STRONG_SHORT_ENGLISH_WORDS = new Set([
@@ -124,31 +114,25 @@ function looksProbablyEnglish(text) {
     return false;
   }
 
-  const commonHits = tokens.filter((token) => COMMON_ENGLISH_WORDS.has(token)).length;
-  const uniqueCommonHits = new Set(tokens.filter((token) => COMMON_ENGLISH_WORDS.has(token))).size;
-  const ratio = commonHits / tokens.length;
-
   if (tokens.length === 1) {
     return STRONG_SHORT_ENGLISH_WORDS.has(tokens[0]);
   }
 
+  const words = tokens.filter((token) => !SHARED_GAME_WORDS.has(token));
   if (tokens.length === 2) {
     return (
-      tokens.every(
+      words.every(
         (token) => COMMON_ENGLISH_WORDS.has(token) || STRONG_SHORT_ENGLISH_WORDS.has(token)
-      ) && tokens.some((token) => STRONG_SHORT_ENGLISH_WORDS.has(token))
+      ) && words.some((token) => STRONG_SHORT_ENGLISH_WORDS.has(token))
     );
   }
 
-  if (tokens.includes("english") && uniqueCommonHits >= 2) {
+  const english = words.filter((token) => COMMON_ENGLISH_WORDS.has(token));
+  if (english.length === words.length) {
     return true;
   }
 
-  if (tokens.length <= 4 && ratio === 1) {
-    return true;
-  }
-
-  return uniqueCommonHits >= 3 && ratio >= 0.3;
+  return new Set(english).size >= 3 && english.length >= words.length / 2;
 }
 
 module.exports = {

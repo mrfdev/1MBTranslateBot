@@ -220,7 +220,20 @@ class TranslationService {
       const task = this.startShadow(entry, context, options);
       options.trackBackgroundTask?.(task);
     }
-    return this.translateLegacy(entry, context, options);
+    try {
+      return await this.translateLegacy(entry, context, options);
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw options.signal.reason;
+      }
+      const review = this.riskOnlyResult(String(entry?.text ?? ""));
+      if (!review) {
+        throw error;
+      }
+      this.metrics.failures += 1;
+      this.onEvent({ event: "legacy.failure", code: safeErrorCode(error) });
+      return review;
+    }
   }
 
   startShadow(entry, context, options = {}) {
@@ -306,7 +319,7 @@ class TranslationService {
         this.enableRiskFlag &&
         shouldFlagText({
           original,
-          translated: translations.join("\n"),
+          translated: translations,
           extraTerms: this.extraFlaggedTerms
         })
     };
@@ -357,7 +370,7 @@ class TranslationService {
         this.enableRiskFlag &&
         shouldFlagText({
           original,
-          translated: translations.join("\n"),
+          translated: translations,
           extraTerms: this.extraFlaggedTerms
         })
     };

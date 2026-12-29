@@ -10,7 +10,7 @@ The default model is `qwen3:8b` over Ollama's native loopback API at `http://127
 
 For each candidate, the bot:
 
-1. Skips clearly nonlinguistic input, commands, obvious English, known game terms, and genuinely ambiguous short fragments without a model call.
+1. Skips clearly nonlinguistic input, commands, obvious English, known game terms, and genuinely ambiguous short fragments without a model call. Shared Minecraft words such as `warp`, `shop` and `diamond` do not count as evidence that the surrounding sentence is English.
 2. Protects placeholders, Minecraft color codes, MiniMessage/Discord formatting, URLs, commands, punctuation, whitespace, and line breaks.
 3. Sends only bounded current text and optional bounded in-memory conversation context to loopback Ollama.
 4. Requests a low-temperature, non-thinking [structured output](https://docs.ollama.com/capabilities/structured-outputs) with this contract:
@@ -32,6 +32,8 @@ For each candidate, the bot:
 The client sends `stream:false`, `think:false`, temperature `0`, a fixed seed, and a small output budget through Ollama's [chat API](https://docs.ollama.com/api/chat). It never exposes model reasoning.
 
 Every visible translation identifies its source in the heading. `Local AI` means the active Ollama model produced and passed validation for that translation. `Local dictionary` means the loopback legacy translator produced it in `off` or `shadow` mode. Active mode never silently changes to the dictionary path.
+
+Book page numbers follow the order of the fenced pages in the log. Repeated pages retain their own positions. Blank pages count toward the page number and produce no translation. The bot processes identical copies of a complete book log in the same Discord message only once.
 
 ## Privacy and safety guarantees
 
@@ -172,13 +174,13 @@ npm run evaluate
 
 It compares the old dictionary-style candidate gate with the active Ollama gate and reports false positives, false negatives, accepted translation quality, formatting preservation, and provider errors separately. It prints fixture IDs for synthetic cases needing review, never message text or raw responses.
 
-Verified on 2026-08-28 with local `qwen3:8b`:
+Verified on 2026-12-28 with local `qwen3:8b` and the default 0.90 confidence threshold, including mixed Minecraft questions in Dutch, German and Spanish.
 
 ```text
-Synthetic fixtures: 33
-Legacy candidate gate: 20 false positives, 1 false negative
+Synthetic fixtures: 39
+Legacy candidate gate: 20 false positives, 0 false negatives
 Ollama active gate: 0 false positives, 0 false negatives
-Accepted translation quality: 13/13 (100%)
+Accepted translation quality: 17/17 (100%)
 Legacy false-positive reduction: 100%
 Provider errors: 0
 ```
@@ -204,7 +206,7 @@ Members with Discord's Manage Server permission can use the guild-scoped command
 
 Both replies are ephemeral and privacy-safe. `health` reports the running process, Discord/channel/command readiness, active local provider, circuit, cache, queues, aggregate activity, version, release, and uptime. `alert-test` returns the same view with a simulated attention marker and never stops, restarts, or changes the service. No start, stop, restart, log, update, or deployment control is exposed through Discord.
 
-Deterministic risk flags remain available through `ENABLE_RISK_FLAG` and `FLAGGED_TERMS`. They are independent of Ollama availability and do not turn a failed translation into a legacy fallback.
+With `ENABLE_RISK_FLAG=true`, the bot checks the original and each accepted translation separately for explicit threats, built-in flagged terms and any additional `FLAGGED_TERMS`. The original can still trigger a staff review when translation is skipped or the local translator is unavailable. Flags are prompts for human review and never trigger automatic enforcement.
 
 ## Managed macOS service
 

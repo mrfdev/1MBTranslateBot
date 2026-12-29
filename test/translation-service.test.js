@@ -72,6 +72,38 @@ test("does not prefilter no-space foreign sentences or formatting-heavy mixed te
   );
 });
 
+test("sends mixed Minecraft questions to the model while skipping obvious English", async () => {
+  const service = activeService({
+    analyze: async () => decision({
+      translation: "Where is the warp for the shop?",
+      reason_code: "mixed"
+    })
+  });
+  const result = await service.translate({
+    text: "Waar is de warp voor de shop?",
+    kind: "direct-message"
+  });
+  assert.deepEqual(result?.translations, ["Where is the warp for the shop?"]);
+
+  for (const text of [
+    "Waar is de shop in spawn?",
+    "Kan ik in de shop een diamond kopen?",
+    "Wo ist der Warp zum Shop auf dem Server?",
+    "Donde esta el warp de la shop del server?",
+    "Ik spreek geen English op de server"
+  ]) {
+    assert.equal(localLeaveUnchangedReason(text), null, text);
+  }
+  for (const text of [
+    "Where is the warp for the shop?",
+    "Can I buy a diamond in the shop?",
+    "The shop is closed for repairs",
+    "I will doxx you"
+  ]) {
+    assert.equal(localLeaveUnchangedReason(text), "english", text);
+  }
+});
+
 test("accepts Dutch and other foreign translations only at or above the threshold", async () => {
   const accepted = activeService({
     analyze: async () => decision({ confidence: 0.9 }),
@@ -297,6 +329,59 @@ test("does not count an event-cancelled shadow request as a provider failure", a
   assert.equal(metrics.failures, 0);
   assert.equal(metrics.shadow_failures, 0);
   assert.equal(metrics.shadow_completed, 0);
+});
+
+test("flags explicit threats in skipped originals and accepted translations only when enabled", async () => {
+  const ollama = {
+    analyze: async () => decision({ translation: "I will hurt you" })
+  };
+  const service = activeService(ollama, { enableRiskFlag: true });
+  const threat = { text: "I will doxx you", kind: "direct-message" };
+  const review = await service.translate(threat);
+  assert.equal(review?.flagged, true);
+  assert.deepEqual(review.translations, []);
+
+  const foreign = { text: "Ik ga je pijn doen", kind: "direct-message" };
+  const translated = await service.translate(foreign);
+  assert.equal(translated.flagged, true);
+  assert.deepEqual(translated.translations, ["I will hurt you"]);
+
+  const disabled = activeService(ollama, { enableRiskFlag: false });
+  assert.equal(await disabled.translate(threat), null);
+  assert.equal((await disabled.translate(foreign)).flagged, false);
+  assert.equal(await service.translate({ text: "I will find you at the shop" }), null);
+});
+
+test("checks each dictionary alternative independently for explicit threats", async () => {
+  const service = new TranslationService({
+    mode: "off",
+    maxTranslations: 2,
+    legacy: {
+      detect: async () => ({ language: "nl", confidence: 0.99 }),
+      translate: async (text) => text === "Ik zal je pijn doen"
+        ? ["I might hurt you", "I will hurt you"]
+        : ["I will", "hurt you"]
+    }
+  });
+  assert.equal((await service.translate({ text: "Ik zal" })).flagged, false);
+  assert.equal((await service.translate({ text: "Ik zal je pijn doen" })).flagged, true);
+});
+
+test("keeps a review flag for the original threat if the local translator is unavailable", async () => {
+  const unavailable = async () => {
+    throw new Error("unavailable");
+  };
+  for (const mode of ["active", "off", "shadow"]) {
+    const service = new TranslationService({
+      mode,
+      ollama: { analyze: unavailable },
+      legacy: { detect: unavailable }
+    });
+    const result = await service.translate({ text: "Mañana I will doxx you", kind: "sign" });
+    assert.equal(result?.flagged, true, mode);
+    assert.deepEqual(result.translations, []);
+    await service.drainShadow();
+  }
 });
 
 test("keeps deterministic risk flags independent from translation availability", async () => {

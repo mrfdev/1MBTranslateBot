@@ -372,9 +372,23 @@ function extractMetadataActor(raw, kind) {
 function extractFencedEntriesFromSourceGroups(sourceGroups, budget, kind) {
   const seen = new Set();
   const results = [];
+  const isBook = kind === "book-page";
+  let nextPageIndex = 0;
 
   for (const parts of sourceGroups) {
     const rawParts = parts.map((part) => String(part || ""));
+    for (const raw of rawParts) {
+      inspectPart(budget, raw);
+    }
+    if (isBook) {
+      // Deduplicate mirrored log copies as a whole. Identical pages inside
+      // a copy are separate positions, even when a page is blank.
+      const source = rawParts.join("\n");
+      if (seen.has(source)) {
+        continue;
+      }
+      seen.add(source);
+    }
     const partActors = rawParts.map((raw) => extractMetadataActor(raw, kind));
     const actors = new Map();
     for (const actor of partActors.filter(Boolean)) {
@@ -386,30 +400,35 @@ function extractFencedEntriesFromSourceGroups(sourceGroups, budget, kind) {
     const fallbackActor = actors.size === 1 ? actors.values().next().value : null;
 
     for (const [partIndex, raw] of rawParts.entries()) {
-      inspectPart(budget, raw);
       if (!raw.trim()) {
         continue;
       }
 
       const fencedBlocks = extractFencedCode(raw);
       for (const block of fencedBlocks) {
+        const pageIndex = isBook ? nextPageIndex++ : null;
         const text = cleanSignText(block);
         const actor = partActors[partIndex] || fallbackActor;
         const normalizedText = textKey(text);
-        const key = `${String(actor || "").toLowerCase()}\u001f${normalizedText}`;
-        if (!text || !normalizedText || seen.has(key)) {
+        if (!text || !normalizedText) {
           continue;
+        }
+        if (!isBook) {
+          const key = `${String(actor || "").toLowerCase()}\u001f${normalizedText}`;
+          if (seen.has(key)) {
+            continue;
+          }
+          seen.add(key);
         }
 
         budget?.addCandidate?.(text);
-        seen.add(key);
         const entry = {
           text,
           kind,
           actor
         };
-        if (kind === "book-page") {
-          entry.pageIndex = results.length;
+        if (isBook) {
+          entry.pageIndex = pageIndex;
         }
         results.push(entry);
       }

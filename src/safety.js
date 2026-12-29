@@ -8,7 +8,7 @@ const DEFAULT_FLAG_PATTERNS = [
 
 const CRITICAL_RISK_PATTERNS = [
   /(?:^|[.!?]\s*)(?:go\s+|you\s+should\s+)?(?:kys|kill\s+yourself)(?:[.!?]|$)/i,
-  /\bi(?:'m| am|'ll| will)\s+(?:going\s+to\s+)?(?:kill|hurt|doxx)\s+you\b/i
+  /\bi(?:['’]m| am|['’]ll| will)\s+(?:going\s+to\s+)?(?:kill|hurt|doxx)\s+you\b/i
 ];
 
 const CONTEXTUAL_REVIEW_PATTERNS = [
@@ -32,30 +32,29 @@ function buildExtraPatterns(terms) {
   });
 }
 
-function shouldFlagExtraTerms({ original, translated, extraTerms = [] }) {
-  const combined = `${original || ""}\n${translated || ""}`;
-  return buildExtraPatterns(extraTerms).some((pattern) => pattern.test(combined));
+function matchesAnyText(patterns, { original, translated }) {
+  const texts = [original || ""].concat(translated || []);
+  return patterns.some((pattern) => texts.some((text) => pattern.test(text)));
 }
 
-function shouldFlagCriticalRisk({ original, translated }) {
-  const combined = `${original || ""}\n${translated || ""}`;
-  return CRITICAL_RISK_PATTERNS.some((pattern) => pattern.test(combined));
+function shouldFlagExtraTerms(input) {
+  return matchesAnyText(buildExtraPatterns(input.extraTerms || []), input);
 }
 
-function shouldFlagReviewCandidate({ original, translated, extraTerms = [] }) {
-  const combined = `${original || ""}\n${translated || ""}`;
+function shouldFlagCriticalRisk(input) {
+  return matchesAnyText(CRITICAL_RISK_PATTERNS, input);
+}
+
+function shouldFlagReviewCandidate(input) {
+  return shouldFlagText(input) || matchesAnyText(CONTEXTUAL_REVIEW_PATTERNS, input);
+}
+
+function shouldFlagText(input) {
   return (
-    shouldFlagCriticalRisk({ original, translated }) ||
-    DEFAULT_FLAG_PATTERNS.some((pattern) => pattern.test(combined)) ||
-    CONTEXTUAL_REVIEW_PATTERNS.some((pattern) => pattern.test(combined)) ||
-    shouldFlagExtraTerms({ original, translated, extraTerms })
+    shouldFlagCriticalRisk(input) ||
+    matchesAnyText(DEFAULT_FLAG_PATTERNS, input) ||
+    shouldFlagExtraTerms(input)
   );
-}
-
-function shouldFlagText({ original, translated, extraTerms = [] }) {
-  const combined = `${original || ""}\n${translated || ""}`;
-  const patterns = [...DEFAULT_FLAG_PATTERNS, ...buildExtraPatterns(extraTerms)];
-  return patterns.some((pattern) => pattern.test(combined));
 }
 
 module.exports = {
