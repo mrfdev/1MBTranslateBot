@@ -1,3 +1,4 @@
+const { reviewMatchEnd } = require("./safety");
 const { neutralizeDiscordMentions } = require("./text-protection");
 
 function truncate(value, maxLength) {
@@ -6,6 +7,19 @@ function truncate(value, maxLength) {
   }
 
   return `${value.slice(0, Math.max(0, maxLength - 1))}…`;
+}
+
+function originalPreview({ original, flagged }, maxLength) {
+  if (flagged && original.length > maxLength && maxLength > 2) {
+    const end = reviewMatchEnd(original);
+    if (end > maxLength - 1) {
+      const start = end - maxLength + 2;
+      const excerpt = truncate(original.slice(start), maxLength - 1);
+      // The left edge can land between the halves of an emoji.
+      return `…${excerpt.replace(/^\p{Surrogate}/u, "")}`;
+    }
+  }
+  return truncate(original, maxLength);
 }
 
 function escapeBackticks(value) {
@@ -58,7 +72,7 @@ function formatTranslation(result, options = {}) {
     .map((item) => escapeHeading(item))
     .filter(Boolean)
     .join(" • ");
-  const original = escapeBackticks(truncate(result.original, maxOriginalLength));
+  const original = escapeBackticks(originalPreview(result, maxOriginalLength));
   const translations = result.translations
     .slice(0, maxTranslationsPerMessage)
     .map((item) => escapeBackticks(truncate(item, maxTranslationLength)));

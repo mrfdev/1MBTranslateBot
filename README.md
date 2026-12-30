@@ -208,7 +208,9 @@ Both replies are ephemeral and privacy-safe. `health` reports the running proces
 
 With `ENABLE_RISK_FLAG=true`, the bot checks the original and each accepted translation separately for explicit threats, built-in flagged terms and any additional `FLAGGED_TERMS`. The original can still trigger a staff review when translation is skipped or the local translator is unavailable. Flags are prompts for human review and never trigger automatic enforcement.
 
-In active mode, a sign containing only recognized English profanity or a recognized racial or homophobic slur triggers local staff review without waiting for Ollama. The sign-specific check also applies to ignored placers and accepted sign translations. It ignores case, common Minecraft color codes and invisible formatting characters. Chat and book moderation rules are unchanged.
+Private messages, replies, individual book pages and signs have a built-in whole-word check for both common endings of the N-word and their plurals. The check allows spaces, line breaks, dots and common digit substitutions (`1` for i, `6` or `9` for g, `3` for e, `4` for a and `5` for s), including combinations. It ignores case, common Minecraft color codes and invisible formatting. It skips longer words and identifiers, as well as an N followed only by a number or version such as `N1994`. It never joins separate entries or pages. Additional `FLAGGED_TERMS` still use literal matching.
+
+A standalone match triggers local staff review without a translator call, even for an ignored player. The bot keeps the original spelling for staff and shifts a long original's preview to include the match when it fits. Surrounding text still follows normal translation rules. In active mode, signs containing only recognized English profanity or a recognized homophobic slur also receive local review.
 
 ## Managed macOS service
 

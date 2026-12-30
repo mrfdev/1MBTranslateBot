@@ -462,7 +462,7 @@ test("flags standalone English profanity and slurs on signs locally, even for ig
   assert.equal(requests, 0);
 });
 
-test("keeps sign-specific review separate from chat and ignores matches inside ordinary words", async () => {
+test("reviews racial slurs in chat, replies, books and signs without changing action or other sign rules", async () => {
   const ollama = {
     analyze: async () => decision({
       decision: "uncertain", source_language: "und", translation: null, reason_code: "uncertain"
@@ -472,10 +472,12 @@ test("keeps sign-specific review separate from chat and ignores matches inside o
   for (const text of ["snigger", "sniggers", "niggardly", "bank", "Dine", "FumbleHead"]) {
     assert.equal(await service.translate({ text, kind: "sign" }), null);
   }
-  for (const kind of ["direct-message", "reply", "action", "book-page"]) {
-    assert.equal(await service.translate({ text: "nigga", kind }), null);
+  for (const kind of ["direct-message", "reply", "sign", "book-page"]) {
+    assert.equal((await service.translate({ text: "nigga", kind }))?.flagged, true);
     assert.equal((await service.translate({ text: "fuck", kind }))?.flagged, true);
   }
+  assert.equal(await service.translate({ text: "nigga", kind: "action" }), null);
+  assert.equal(await service.translate({ text: "faggot", kind: "direct-message" }), null);
   const disabled = activeService(ollama, { enableRiskFlag: false });
   assert.equal(await disabled.translate({ text: "nigga", kind: "sign" }), null);
 });

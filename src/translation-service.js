@@ -1,6 +1,11 @@
 const { looksProbablyEnglish, singleWord } = require("./language");
 const { OllamaError } = require("./ollama-translator");
-const { containsEnglishSignAbuse, normalizeSignForReview, shouldFlagText } = require("./safety");
+const {
+  containsEnglishSignAbuse,
+  isStandaloneRacialSlur,
+  normalizeForReview,
+  shouldFlagText
+} = require("./safety");
 const { protectText } = require("./text-protection");
 const { languageName } = require("./translator");
 
@@ -59,7 +64,7 @@ function localLeaveUnchangedReason(text, maxInputChars = 1_200, kind) {
     return "nonlinguistic";
   }
   // Formatting or a placeholder alone is not a label.
-  const wordText = kind === "sign" ? protectText(normalizeSignForReview(trimmed)).text : trimmed;
+  const wordText = kind === "sign" ? protectText(normalizeForReview(trimmed)).text : trimmed;
   if (!/\p{L}/u.test(wordText)) {
     return "nonlinguistic";
   }
@@ -77,7 +82,7 @@ function localLeaveUnchangedReason(text, maxInputChars = 1_200, kind) {
     /%[A-Z0-9_.:-]+%|§[0-9A-FK-ORX]|&(?:#[0-9A-F]{6}|[0-9A-FK-OR])|(?:^|\s)\/[A-Z][A-Z0-9_:-]*/iu.test(
       trimmed
     );
-  if (looksProbablyEnglish(trimmed) && !hasProtectedFormatting) {
+  if (isStandaloneRacialSlur(trimmed, kind) || (looksProbablyEnglish(trimmed) && !hasProtectedFormatting)) {
     return "english";
   }
 
@@ -339,7 +344,7 @@ class TranslationService {
 
   async translateLegacy(entry, context, options = {}) {
     const original = String(entry?.text ?? "");
-    if (looksProbablyEnglish(original)) {
+    if (isStandaloneRacialSlur(original, entry?.kind) || looksProbablyEnglish(original)) {
       return this.riskOnlyResult(original, entry?.kind, "en");
     }
 
