@@ -1,6 +1,7 @@
-const { looksProbablyEnglish } = require("./language");
+const { looksProbablyEnglish, singleWord } = require("./language");
 const { OllamaError } = require("./ollama-translator");
-const { shouldFlagText } = require("./safety");
+const { containsEnglishSignAbuse, normalizeSignForReview, shouldFlagText } = require("./safety");
+const { protectText } = require("./text-protection");
 const { languageName } = require("./translator");
 
 const MODES = new Set(["off", "shadow", "active"]);
@@ -51,13 +52,15 @@ function hasMeaningfulTranslation(original, translations) {
   );
 }
 
-function localLeaveUnchangedReason(text, maxInputChars = 1_200) {
+function localLeaveUnchangedReason(text, maxInputChars = 1_200, kind) {
   const value = String(text ?? "").normalize("NFC");
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > maxInputChars) {
     return "nonlinguistic";
   }
-  if (!/\p{L}/u.test(trimmed)) {
+  // Formatting or a placeholder alone is not a label.
+  const wordText = kind === "sign" ? protectText(normalizeSignForReview(trimmed)).text : trimmed;
+  if (!/\p{L}/u.test(wordText)) {
     return "nonlinguistic";
   }
   if (
@@ -78,17 +81,23 @@ function localLeaveUnchangedReason(text, maxInputChars = 1_200) {
     return "english";
   }
 
-  const words = trimmed.match(/[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu) || [];
-  if (words.length === 1) {
-    const word = words[0].toLocaleLowerCase();
-    const latinOnly = /^[\p{Script=Latin}\p{M}'’]+$/u.test(words[0]);
+  const token = singleWord(wordText);
+  if (token) {
+    const word = token.toLocaleLowerCase();
+    if (COMMON_GAME_TERMS.has(word)) {
+      return "proper_noun";
+    }
+    // A single word can be a complete sign label, including a capitalized noun.
+    if (kind === "sign") {
+      return containsEnglishSignAbuse(trimmed) ? "english" : null;
+    }
+    const latinOnly = /^[\p{Script=Latin}\p{M}'’]+$/u.test(token);
     if (
       (latinOnly && word.length <= 24) ||
       (!latinOnly && [...word].length <= 3) ||
-      COMMON_GAME_TERMS.has(word) ||
-      /^[A-Z][\p{L}\p{M}\d_]{1,23}$/u.test(words[0])
+      /^[A-Z][\p{L}\p{M}\d_]{1,23}$/u.test(token)
     ) {
-      return COMMON_GAME_TERMS.has(word) ? "proper_noun" : "too_short";
+      return "too_short";
     }
   }
 
@@ -189,10 +198,11 @@ class TranslationService {
     await Promise.allSettled([...this.shadowTasks]);
   }
 
-  riskOnlyResult(original, language = "und", confidence = 1) {
+  riskOnlyResult(original, kind, language = "und", confidence = 1) {
     if (
       !this.enableRiskFlag ||
       !shouldFlagText({
+        kind,
         original,
         translated: "",
         extraTerms: this.extraFlaggedTerms
@@ -226,7 +236,7 @@ class TranslationService {
       if (options.signal?.aborted) {
         throw options.signal.reason;
       }
-      const review = this.riskOnlyResult(String(entry?.text ?? ""));
+      const review = this.riskOnlyResult(String(entry?.text ?? ""), entry?.kind);
       if (!review) {
         throw error;
       }
@@ -259,12 +269,12 @@ class TranslationService {
 
   async translateWithOllama(entry, context, options = {}) {
     const original = String(entry?.text ?? "");
-    const localReason = localLeaveUnchangedReason(original, this.maxInputChars);
+    const localReason = localLeaveUnchangedReason(original, this.maxInputChars, entry?.kind);
     if (localReason) {
       this.metrics.local_short_circuits += 1;
       this.metrics.active_unchanged += options.shadow ? 0 : 1;
       this.onEvent({ event: "ollama.local-decision", decision: "leave_unchanged", reason: localReason });
-      return this.riskOnlyResult(original, localReason === "english" ? "en" : "und");
+      return this.riskOnlyResult(original, entry?.kind, localReason === "english" ? "en" : "und");
     }
 
     let decision;
@@ -276,7 +286,7 @@ class TranslationService {
       }
       this.metrics.failures += 1;
       this.onEvent({ event: "ollama.failure", code: safeErrorCode(error) });
-      return this.riskOnlyResult(original);
+      return this.riskOnlyResult(original, entry?.kind);
     }
 
     this.onEvent({
@@ -296,6 +306,7 @@ class TranslationService {
       this.metrics.active_unchanged += options.shadow ? 0 : 1;
       return this.riskOnlyResult(
         original,
+        entry?.kind,
         decision.source_language,
         decision.confidence
       );
@@ -304,7 +315,7 @@ class TranslationService {
     const translations = [decision.translation];
     if (!hasMeaningfulTranslation(original, translations)) {
       this.metrics.active_unchanged += options.shadow ? 0 : 1;
-      return this.riskOnlyResult(original, decision.source_language, decision.confidence);
+      return this.riskOnlyResult(original, entry?.kind, decision.source_language, decision.confidence);
     }
 
     this.metrics.active_translations += options.shadow ? 0 : 1;
@@ -318,6 +329,7 @@ class TranslationService {
       flagged:
         this.enableRiskFlag &&
         shouldFlagText({
+          kind: entry?.kind,
           original,
           translated: translations,
           extraTerms: this.extraFlaggedTerms
@@ -328,7 +340,7 @@ class TranslationService {
   async translateLegacy(entry, context, options = {}) {
     const original = String(entry?.text ?? "");
     if (looksProbablyEnglish(original)) {
-      return this.riskOnlyResult(original, "en");
+      return this.riskOnlyResult(original, entry?.kind, "en");
     }
 
     const detected = await this.legacy.detect(original, { signal: options.signal });
@@ -336,7 +348,7 @@ class TranslationService {
       detected.language === this.targetLanguage &&
       detected.confidence >= this.minimumDetectionConfidence
     ) {
-      return this.riskOnlyResult(original, this.targetLanguage, detected.confidence);
+      return this.riskOnlyResult(original, entry?.kind, this.targetLanguage, detected.confidence);
     }
 
     const sourceLanguage =
@@ -355,7 +367,7 @@ class TranslationService {
       this.maxTranslations
     );
     if (!hasMeaningfulTranslation(original, translations)) {
-      return this.riskOnlyResult(original, detected.language, detected.confidence);
+      return this.riskOnlyResult(original, entry?.kind, detected.language, detected.confidence);
     }
 
     return {
@@ -369,6 +381,7 @@ class TranslationService {
       flagged:
         this.enableRiskFlag &&
         shouldFlagText({
+          kind: entry?.kind,
           original,
           translated: translations,
           extraTerms: this.extraFlaggedTerms

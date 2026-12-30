@@ -27,7 +27,7 @@ function processEntryWithPlayerPolicy(options) {
   } = options;
 
   if (isEntryFromIgnoredPlayer(entry, ignoredPlayerNames)) {
-    return translationService.riskOnlyResult(String(entry?.text ?? ""));
+    return translationService.riskOnlyResult(String(entry?.text ?? ""), entry?.kind);
   }
 
   return translationService.translate(entry, context, translationOptions);

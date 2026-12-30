@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { extractSignEntries } = require("../src/extract");
+const { formatTranslation } = require("../src/format");
 const { OllamaError } = require("../src/ollama-translator");
+const { processEntryWithPlayerPolicy } = require("../src/player-policy");
 const {
   TranslationService,
   localLeaveUnchangedReason
@@ -30,7 +33,28 @@ function activeService(ollama, options = {}) {
   });
 }
 
-test("short-circuits ordinary English, proper names, game terms, commands, and ambiguous fragments", async () => {
+test("translates one-word sign labels at the existing confidence threshold", async () => {
+  const service = activeService({
+    async analyze({ text }) {
+      return decision({
+        source_language: "da",
+        translation: text === "snebolde" ? "snowballs" : "weapons",
+        confidence: text === "våben" ? 0.899 : 0.9
+      });
+    }
+  });
+  const signs = extractSignEntries({
+    embeds: ["snebolde", "Våben", "våben"].map((label, index) => ({
+      description: `Placed by \`Builder${index}\` : \`/tppos 1 2 3 world\`\n\`\`\`\n${label}\n\`\`\``
+    }))
+  });
+  const results = await Promise.all(signs.map((entry) => service.translate(entry)));
+  assert.deepEqual(results.map((result) => result?.translations ?? null), [
+    ["snowballs"], ["weapons"], null
+  ]);
+});
+
+test("keeps the existing local filters for chat and books, and skips obvious non-candidates on signs", async () => {
   let calls = 0;
   const service = activeService({
     async analyze() {
@@ -42,17 +66,25 @@ test("short-circuits ordinary English, proper names, game terms, commands, and a
     }
   });
 
-  for (const text of [
+  const skippedEverywhere = [
     "hello there",
-    "FumbleHead",
+    "hello",
     "Netherite",
     "/warp shop",
+    "https://example.invalid",
     "x: 123 y: 64 z: -42",
-    "bank",
     "🎉 123"
-  ]) {
+  ];
+  for (const text of skippedEverywhere) {
     assert.equal(await service.translate({ text, kind: "sign" }), null, text);
-    assert.ok(localLeaveUnchangedReason(text), text);
+  }
+  for (const text of ["%player%", "{item}", "<red>", "§a", "<:item:1234>"]) {
+    assert.equal(await service.translate({ text, kind: "sign" }), null, text);
+  }
+  for (const text of [...skippedEverywhere, "FumbleHead", "bank", "snebolde", "våben", "武器"]) {
+    for (const kind of ["direct-message", "reply", "action", "book-page"]) {
+      assert.equal(await service.translate({ text, kind }), null, `${kind}: ${text}`);
+    }
   }
   assert.equal(calls, 0);
 });
@@ -401,4 +433,64 @@ test("keeps deterministic risk flags independent from translation availability",
   });
   assert.equal(result.flagged, true);
   assert.deepEqual(result.translations, []);
+});
+
+test("flags standalone English profanity and slurs on signs locally, even for ignored placers", async () => {
+  let requests = 0;
+  const service = activeService({
+    async analyze() {
+      requests += 1;
+      throw new OllamaError("timeout");
+    }
+  }, { enableRiskFlag: true });
+
+  for (const actor of ["Builder", "Ignored"]) {
+    for (const text of [
+      "FUCK!", "NiGGeR", "nigga", "§cFAGGOT", "  \n&4niggers!\n",
+      "§a§lFUCK", "nig\u200bga", "ＦＵＣＫ", "n§aigga", "F§dU§aC§bK", "KYS"
+    ]) {
+      const result = await processEntryWithPlayerPolicy({
+        entry: { kind: "sign", actor, text },
+        ignoredPlayerNames: new Set(["ignored"]),
+        translationService: service
+      });
+      assert.equal(result?.flagged, true);
+      assert.deepEqual(result.translations, []);
+      assert.match(formatTranslation(result), /:triangular_flag_on_post:.*flagged for staff review/su);
+    }
+  }
+  assert.equal(requests, 0);
+});
+
+test("keeps sign-specific review separate from chat and ignores matches inside ordinary words", async () => {
+  const ollama = {
+    analyze: async () => decision({
+      decision: "uncertain", source_language: "und", translation: null, reason_code: "uncertain"
+    })
+  };
+  const service = activeService(ollama, { enableRiskFlag: true });
+  for (const text of ["snigger", "sniggers", "niggardly", "bank", "Dine", "FumbleHead"]) {
+    assert.equal(await service.translate({ text, kind: "sign" }), null);
+  }
+  for (const kind of ["direct-message", "reply", "action", "book-page"]) {
+    assert.equal(await service.translate({ text: "nigga", kind }), null);
+    assert.equal((await service.translate({ text: "fuck", kind }))?.flagged, true);
+  }
+  const disabled = activeService(ollama, { enableRiskFlag: false });
+  assert.equal(await disabled.translate({ text: "nigga", kind: "sign" }), null);
+});
+
+test("reviews an accepted sign translation without exposing a rejected translation", async () => {
+  const sign = { kind: "sign", text: "Beleidigung" };
+  for (const confidence of [0.899, 0.9]) {
+    const service = activeService({
+      analyze: async () => decision({ source_language: "de", translation: "nigga", confidence })
+    }, { enableRiskFlag: true });
+    const result = await service.translate(sign);
+    if (confidence < 0.9) {
+      assert.equal(result, null);
+    } else {
+      assert.equal(result?.flagged, true);
+    }
+  }
 });

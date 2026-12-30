@@ -61,7 +61,8 @@ async function evaluateCorpus(corpus, options = {}) {
     }
 
     let decision = null;
-    const localReason = localLeaveUnchangedReason(fixture.text, maxInputChars);
+    const kind = fixture.kind || "direct-message";
+    const localReason = localLeaveUnchangedReason(fixture.text, maxInputChars, kind);
     if (localReason) {
       decision = {
         decision: "leave_unchanged",
@@ -71,10 +72,7 @@ async function evaluateCorpus(corpus, options = {}) {
       };
     } else {
       try {
-        decision = await options.analyze({
-          text: fixture.text,
-          kind: fixture.kind || "direct-message"
-        });
+        decision = await options.analyze({ text: fixture.text, kind });
       } catch (error) {
         ollama.errors += 1;
         const code = safeErrorCode(error);

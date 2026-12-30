@@ -1,12 +1,19 @@
 const { createHash } = require("node:crypto");
 const { BoundedTtlCache } = require("./cache");
+const { singleWord } = require("./language");
 const {
   TextProtectionError,
   protectText,
   restoreProtectedText
 } = require("./text-protection");
 
-const PROMPT_VERSION = "translation-gate-v3";
+const PROMPT_VERSION = "translation-gate-v4";
+const SIGN_LABEL_GUIDANCE = [
+  "Treat this one-word Minecraft sign as a complete label.",
+  "Translate an unambiguously foreign item, material, place or category, including compounds and plural nouns.",
+  "Examples include Danish 'snebold' (snowball), German 'Werkzeug' (tool) and Spanish 'pala' (shovel).",
+  "Preserve the number of the actual label. Leave English, names and ambiguous labels unchanged."
+].join(" ");
 const LOCAL_HOSTS = new Set(["127.0.0.1", "[::1]"]);
 const MODEL_NAME_PATTERN = /^[a-z0-9][a-z0-9._/-]*(?::[a-z0-9][a-z0-9._-]*)?$/iu;
 const DECISIONS = new Set(["translate", "leave_unchanged", "uncertain"]);
@@ -759,6 +766,13 @@ class OllamaTranslateClient {
   }
 
   async requestStructuredDecision({ kind, protection, context, signal, repairCode = null }) {
+    let systemPrompt = repairCode
+      ? buildRepairPrompt(this.targetLanguage, repairCode)
+      : buildSystemPrompt(this.targetLanguage);
+    if (kind === "sign" && this.targetLanguage === "en" && singleWord(protection.text)) {
+      systemPrompt += `\n${SIGN_LABEL_GUIDANCE}`;
+    }
+
     const response = await this.fetch(`${this.baseUrl}/api/chat`, {
       method: "POST",
       redirect: "error",
@@ -777,9 +791,7 @@ class OllamaTranslateClient {
         messages: [
           {
             role: "system",
-            content: repairCode
-              ? buildRepairPrompt(this.targetLanguage, repairCode)
-              : buildSystemPrompt(this.targetLanguage)
+            content: systemPrompt
           },
           {
             role: "user",

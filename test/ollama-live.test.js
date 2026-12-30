@@ -42,7 +42,7 @@ test("optional live Ollama translation stays local and preserves protected data"
   assert.match(result.translation, /\?/u);
 });
 
-test("optional live active pipeline translates a synthetic multiline French sign", { skip: !enabled }, async () => {
+function activeSignService() {
   const config = loadTranslationConfig();
   const client = new OllamaTranslateClient({
     baseUrl: config.ollamaBaseUrl,
@@ -61,7 +61,7 @@ test("optional live active pipeline translates a synthetic multiline French sign
     cacheMaxEntries: 0,
     cacheTtlMs: 0
   });
-  const service = new TranslationService({
+  return new TranslationService({
     mode: "active",
     ollama: client,
     targetLanguage: "en",
@@ -70,7 +70,10 @@ test("optional live active pipeline translates a synthetic multiline French sign
     maxTranslations: 1,
     enableRiskFlag: false
   });
+}
 
+test("optional live active pipeline translates a synthetic multiline French sign", { skip: !enabled }, async () => {
+  const service = activeSignService();
   const result = await service.translate({
     text: "je suis ici\net je peux\nparler français\navec mes amis",
     kind: "sign"
@@ -81,4 +84,21 @@ test("optional live active pipeline translates a synthetic multiline French sign
   assert.match(result.translations[0].toLocaleLowerCase(), /french/u);
   assert.match(result.translations[0].toLocaleLowerCase(), /friends/u);
   assert.equal(result.translations[0].split("\n").length, 4);
+});
+
+test("optional live active pipeline translates one-word signs and skips ambiguous labels", { skip: !enabled }, async () => {
+  const service = activeSignService();
+  for (const [text, language, expected] of [
+    ["snebolde", "da", /^snowballs$/iu],
+    ["våben", "da", /^(?:weapons?|arms)$/iu],
+    ["Kartoffeln", "de", /^potatoes$/iu]
+  ]) {
+    const result = await service.translate({ text, kind: "sign" });
+    assert.ok(result, "a clear one-word sign should produce a translation");
+    assert.equal(result.language, language);
+    assert.match(result.translations[0], expected);
+  }
+  for (const text of ["Dine", "bank", "FumbleHead"]) {
+    assert.equal(await service.translate({ text, kind: "sign" }), null);
+  }
 });

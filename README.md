@@ -10,7 +10,7 @@ The default model is `qwen3:8b` over Ollama's native loopback API at `http://127
 
 For each candidate, the bot:
 
-1. Skips clearly nonlinguistic input, commands, obvious English, known game terms, and genuinely ambiguous short fragments without a model call. Shared Minecraft words such as `warp`, `shop` and `diamond` do not count as evidence that the surrounding sentence is English.
+1. Skips clearly nonlinguistic input, commands, obvious English, known game terms, and short chat or book fragments without a model call. A single word can be a complete sign label. Ollama checks those labels for a clear foreign meaning and leaves names and ambiguous words alone. The same confidence threshold applies to signs and chat. Shared Minecraft words such as `warp`, `shop` and `diamond` do not count as evidence that the surrounding sentence is English.
 2. Protects placeholders, Minecraft color codes, MiniMessage/Discord formatting, URLs, commands, punctuation, whitespace, and line breaks.
 3. Sends only bounded current text and optional bounded in-memory conversation context to loopback Ollama.
 4. Requests a low-temperature, non-thinking [structured output](https://docs.ollama.com/capabilities/structured-outputs) with this contract:
@@ -160,7 +160,7 @@ Run the optional live integration test only when a loopback Ollama endpoint is r
 RUN_OLLAMA_INTEGRATION=1 npm run test:ollama
 ```
 
-The test uses synthetic Dutch and French text and verifies model readiness, the conservative threshold, placeholder preservation, punctuation preservation, and exact multiline sign layout. It never uses production messages.
+The tests use synthetic examples to check model readiness, the confidence threshold, placeholder and punctuation preservation, and exact multiline sign layout. They also check Danish and German one-word labels, ambiguous words, and a player name. They never connect to Discord.
 
 ## Synthetic evaluation
 
@@ -174,13 +174,13 @@ npm run evaluate
 
 It compares the old dictionary-style candidate gate with the active Ollama gate and reports false positives, false negatives, accepted translation quality, formatting preservation, and provider errors separately. It prints fixture IDs for synthetic cases needing review, never message text or raw responses.
 
-Verified on 2026-12-28 with local `qwen3:8b` and the default 0.90 confidence threshold, including mixed Minecraft questions in Dutch, German and Spanish.
+Verified on 2026-12-30 with local `qwen3:8b` and the default 0.90 confidence threshold, including single-word signs and mixed Minecraft questions in Dutch, German and Spanish.
 
 ```text
-Synthetic fixtures: 39
-Legacy candidate gate: 20 false positives, 0 false negatives
+Synthetic fixtures: 48
+Legacy candidate gate: 25 false positives, 0 false negatives
 Ollama active gate: 0 false positives, 0 false negatives
-Accepted translation quality: 17/17 (100%)
+Accepted translation quality: 21/21 (100%)
 Legacy false-positive reduction: 100%
 Provider errors: 0
 ```
@@ -207,6 +207,8 @@ Members with Discord's Manage Server permission can use the guild-scoped command
 Both replies are ephemeral and privacy-safe. `health` reports the running process, Discord/channel/command readiness, active local provider, circuit, cache, queues, aggregate activity, version, release, and uptime. `alert-test` returns the same view with a simulated attention marker and never stops, restarts, or changes the service. No start, stop, restart, log, update, or deployment control is exposed through Discord.
 
 With `ENABLE_RISK_FLAG=true`, the bot checks the original and each accepted translation separately for explicit threats, built-in flagged terms and any additional `FLAGGED_TERMS`. The original can still trigger a staff review when translation is skipped or the local translator is unavailable. Flags are prompts for human review and never trigger automatic enforcement.
+
+In active mode, a sign containing only recognized English profanity or a recognized racial or homophobic slur triggers local staff review without waiting for Ollama. The sign-specific check also applies to ignored placers and accepted sign translations. It ignores case, common Minecraft color codes and invisible formatting characters. Chat and book moderation rules are unchanged.
 
 ## Managed macOS service
 

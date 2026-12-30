@@ -215,6 +215,64 @@
     "preserve": ["?"]
   },
   {
+    "id": "sign-english-storage",
+    "kind": "sign",
+    "text": "Storage",
+    "should_translate": false
+  },
+  {
+    "id": "sign-ambiguous-dine",
+    "kind": "sign",
+    "text": "Dine",
+    "should_translate": false
+  },
+  {
+    "id": "sign-ambiguous-bank",
+    "kind": "sign",
+    "text": "bank",
+    "should_translate": false
+  },
+  {
+    "id": "sign-player-name",
+    "kind": "sign",
+    "text": "FumbleHead",
+    "should_translate": false
+  },
+  {
+    "id": "sign-bracketed-elevator",
+    "kind": "sign",
+    "text": "[elevator]",
+    "should_translate": false
+  },
+  {
+    "id": "sign-danish-snowballs",
+    "kind": "sign",
+    "text": "snebolde",
+    "should_translate": true,
+    "expected_terms": [["snowballs"]]
+  },
+  {
+    "id": "sign-danish-weapons",
+    "kind": "sign",
+    "text": "våben",
+    "should_translate": true,
+    "expected_terms": [["weapon", "arms"]]
+  },
+  {
+    "id": "sign-german-potatoes",
+    "kind": "sign",
+    "text": "Kartoffeln",
+    "should_translate": true,
+    "expected_terms": [["potatoes"]]
+  },
+  {
+    "id": "sign-spanish-arrows",
+    "kind": "sign",
+    "text": "flechas",
+    "should_translate": true,
+    "expected_terms": [["arrows"]]
+  },
+  {
     "id": "formatting-dutch",
     "kind": "sign",
     "text": "%player%, ga naar &a/warp shop!",

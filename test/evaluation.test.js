@@ -68,3 +68,14 @@ test("translation quality checks accept alternatives and require protected token
   assert.equal(preservesExpectedTokens("Hello %player%!", ["%player%", "!"]), true);
   assert.equal(preservesExpectedTokens("Hello player", ["%player%"]), false);
 });
+
+test("evaluates one-word labels as signs while leaving the same chat fragment alone", async () => {
+  const report = await evaluateCorpus([
+    { id: "sign", text: "våben", kind: "sign", should_translate: true, expected_terms: ["weapons"] },
+    { id: "chat", text: "våben", should_translate: false }
+  ], {
+    analyze: async () => ({ decision: "translate", confidence: 0.9, translation: "weapons" })
+  });
+  assert.equal(report.ollama_active.translation_successes, 1);
+  assert.equal(report.ollama_active.false_positives, 0);
+});

@@ -97,6 +97,11 @@ function tokenize(text) {
     .match(/[a-z]+/g) || [];
 }
 
+function singleWord(text) {
+  const words = text.match(/[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu);
+  return words?.length === 1 ? words[0] : null;
+}
+
 function looksProbablyEnglish(text) {
   const value = String(text || "").trim();
   if (!value) {
@@ -136,5 +141,6 @@ function looksProbablyEnglish(text) {
 }
 
 module.exports = {
-  looksProbablyEnglish
+  looksProbablyEnglish,
+  singleWord
 };

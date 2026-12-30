@@ -1,7 +1,16 @@
-const DEFAULT_FLAG_PATTERNS = [
+const ENGLISH_FLAG_PATTERNS = [
   /\b(?:kys|kill\s+yourself|suicide|rape|rapist)\b/i,
   /\b(?:nazi|hitler|heil\s+hitler)\b/i,
-  /\b(?:fuck|fucking|shit|shitter|bitch|cunt|asshole|dickhead)\b/i,
+  /\b(?:fuck|fucking|shit|shitter|bitch|cunt|asshole|dickhead)\b/i
+];
+
+const SIGN_FLAG_PATTERNS = [
+  ...ENGLISH_FLAG_PATTERNS,
+  /(?<![\p{L}\p{M}\p{N}_])(?:nigg(?:er|a)s?|faggots?)(?![\p{L}\p{M}\p{N}_])/iu
+];
+
+const DEFAULT_FLAG_PATTERNS = [
+  ...ENGLISH_FLAG_PATTERNS,
   /(?<![\p{L}\p{N}_])(?:kurwa|pierdol\p{L}*|jebac|jeba[cć]|chuj|suka|blyat|блять|сука|хуй)(?![\p{L}\p{N}_])/iu,
   /\b(?:kanker|tering|kut|lul|hoer)\b/i
 ];
@@ -49,15 +58,31 @@ function shouldFlagReviewCandidate(input) {
   return shouldFlagText(input) || matchesAnyText(CONTEXTUAL_REVIEW_PATTERNS, input);
 }
 
+function normalizeSignForReview(value) {
+  // Match the visible text without changing the original displayed to staff.
+  return String(value ?? "")
+    .normalize("NFKC")
+    .replace(/§[0-9A-FK-ORX]|&(?:#[0-9A-F]{6}|[0-9A-FK-OR])|\p{Cf}/giu, "");
+}
+
+function containsEnglishSignAbuse(value) {
+  const text = normalizeSignForReview(value);
+  return SIGN_FLAG_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 function shouldFlagText(input) {
   return (
     shouldFlagCriticalRisk(input) ||
     matchesAnyText(DEFAULT_FLAG_PATTERNS, input) ||
+    (input.kind === "sign" &&
+      [input.original].concat(input.translated || []).some(containsEnglishSignAbuse)) ||
     shouldFlagExtraTerms(input)
   );
 }
 
 module.exports = {
+  containsEnglishSignAbuse,
+  normalizeSignForReview,
   shouldFlagCriticalRisk,
   shouldFlagExtraTerms,
   shouldFlagReviewCandidate,
